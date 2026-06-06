@@ -18,7 +18,10 @@ from logging.handlers import RotatingFileHandler
 import configparser
 
 # Packages for authentication
-from rauth import OAuth1Service
+# from rauth import OAuth1Service
+# import webbrowser
+
+from requests_oauthlib import OAuth1Session as OAuthSession
 import webbrowser
 
 # Progress bars for loops
@@ -474,27 +477,25 @@ class EtradeConnection:
     
         # Connect to the eTrade API
         # -------------------------
-        etrade = OAuth1Service(name              = "etrade",
-                               consumer_key      = self._config['CONSUMER_KEY'],
-                               consumer_secret   = self._config['CONSUMER_SECRET'],
-                               request_token_url = "https://api.etrade.com/oauth/request_token",
-                               access_token_url  = "https://api.etrade.com/oauth/access_token",
-                               authorize_url     = "https://us.etrade.com/e/t/etws/authorize?key={}&token={}",
-                               base_url          = "https://api.etrade.com")
-        
-        # Step 1 - Request a token
-        request_token, request_token_secret = (
-                etrade.get_request_token(params={"oauth_callback": "oob", "format": "json"}))
-                
-        # Step 2 - get the code from the etrade website
-        authorize_url = etrade.authorize_url.format(etrade.consumer_key, request_token)
+        oauth = OAuthSession(self._config['CONSUMER_KEY'],
+                             client_secret=self._config['CONSUMER_SECRET'],
+                             callback_uri='oob')
+        fetch_response = oauth.fetch_request_token('https://api.etrade.com/oauth/request_token')
+        request_token = fetch_response.get('oauth_token')
+        request_token_secret = fetch_response.get('oauth_token_secret')
+        authorize_url = f"https://us.etrade.com/e/t/etws/authorize?key={self._config['CONSUMER_KEY']}&token={request_token}"
         webbrowser.open(authorize_url)
         text_code = input("Please accept agreement and enter text code from browser: ")
-        
-        # Step 3 - Exchange the authorized request token for an authenticated OAuth 1 session
-        self._session = etrade.get_auth_session(request_token,
-                                               request_token_secret,
-                                               params={"oauth_verifier": text_code})
+        oauth = OAuthSession(self._config['CONSUMER_KEY'],
+                             client_secret=self._config['CONSUMER_SECRET'],
+                             resource_owner_key=request_token,
+                             resource_owner_secret=request_token_secret,
+                             verifier=text_code)
+        tokens = oauth.fetch_access_token('https://api.etrade.com/oauth/access_token')
+        self._session = OAuthSession(self._config['CONSUMER_KEY'],
+                                     client_secret=self._config['CONSUMER_SECRET'],
+                                     resource_owner_key=tokens['oauth_token'],
+                                     resource_owner_secret=tokens['oauth_token_secret'])
     
     @property
     def _config(self):
@@ -564,7 +565,7 @@ class EtradeConnection:
         self._log_message(f'kwargs: {kwargs}')
         
         # Run the request
-        response = method(url, header_auth=True, **kwargs)
+        response = method(url, **kwargs)
         
         # Log the response
         self._log_message(f'Request response: {response.text}')
